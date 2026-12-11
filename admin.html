@@ -358,4 +358,47 @@ function show(ok){
   for (const id of ['dash','nav','logout']) $(id).classList.toggle('hidden', !ok);
   if (!ok) {
     if (channel) { db.removeChannel(channel); channel = null; }
-    orders = []; products = []; customers = []; seen = null; u
+    orders = []; products = []; customers = []; seen = null; unread = 0;
+    $('list').innerHTML = ''; $('banner').classList.add('hidden');
+  }
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); enableSound();
+  const email = $('email').value.trim().toLowerCase();
+  if (email.endsWith('@needs.bd')) return toast('denied');
+  const { data, error } = await db.auth.signInWithPassword({ email, password:$('password').value });
+  if (error) return toast('badLogin');
+  $('password').value = ''; enter(data.session);
+});
+
+document.addEventListener('click', async e => {
+  if (authed) enableSound();
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (b.id === 'lang') { lang = lang === 'en' ? 'bn' : 'en'; try { localStorage.setItem('lang', lang) } catch {} render(); }
+  else if (b.id === 'logout') { await db.auth.signOut({ scope:'local' }); show(false); }
+  else if (b.id === 'banner') { unread = 0; tab = 'orders'; render(); scrollTo(0,0); }
+  else if (b.id === 'addNew') openProduct(null);
+  else if (b.id === 'close') $('overlay').classList.add('hidden');
+  else if (d.tab || d.go) {
+    lowOnly = d.go === 'low'; tab = lowOnly ? 'products' : (d.tab || d.go);
+    $('search').value = ''; render();
+  }
+  else if (d.edit) openProduct(products.find(p => p.id === d.edit));
+  else if (d.order) setStatus(d.order, d.status, b);
+  else if (d.stock) {
+    const p = products.find(x => x.id === d.stock); b.disabled = true;
+    const { data, error } = await db.from('products').update({ stock:p.stock + Number(d.d) }).eq('id', p.id).eq('stock', p.stock).select();
+    if (error) toast('failed'); else if (!data.length) toast('changed');
+    load();
+  }
+});
+$('search').addEventListener('input', renderList);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+
+render();
+db.auth.getSession().then(({ data }) => enter(data.session));
+</script>
+</body>
+</html>
