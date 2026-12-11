@@ -81,7 +81,11 @@ const T = {
   changed:['Data changed meanwhile. Check and try again.','তথ্য বদলে গেছে। দেখে আবার চেষ্টা করুন।'],
   denied:['This account is not a shopkeeper','এই অ্যাকাউন্টটি দোকানদারের নয়'],
   badLogin:['Login failed. Check email and password.','লগইন হয়নি। ইমেইল ও পাসওয়ার্ড দেখুন।'],
-  failed:['Something went wrong. Try again.','সমস্যা হয়েছে। আবার চেষ্টা করুন।']
+  failed:['Something went wrong. Try again.','সমস্যা হয়েছে। আবার চেষ্টা করুন।'],
+  photo:['Photo from phone / gallery','ফোন বা গ্যালারি থেকে ছবি'],
+  optional:['optional','ঐচ্ছিক'],
+  uploading:['Uploading photo…','ছবি আপলোড হচ্ছে…'],
+  uploadFailed:['Photo upload failed. Check internet and try again.','ছবি আপলোড হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।']
 };
 const CATS = ['Gas Stove & Cylinder','Fans & Lights','Kitchen Appliances','TV & Audio','Wiring & Switches','Other'];
 const CATS_BN = ['গ্যাস চুলা ও সিলিন্ডার','ফ্যান ও লাইট','কিচেন অ্যাপ্লায়েন্স','টিভি ও অডিও','ওয়্যারিং ও সুইচ','অন্যান্য'];
@@ -116,6 +120,46 @@ function chime(){
     o.frequency.value = f; g.gain.setValueAtTime(.5, at); g.gain.exponentialRampToValueAtTime(.001, at+.3);
     o.connect(g).connect(audio.destination); o.start(at); o.stop(at+.3);
   });
+}
+
+// ---------- Photo compression + Supabase Storage upload ----------
+// Bucket "product-images" must be PUBLIC, with an RLS policy allowing
+// authenticated users to INSERT into it (and SELECT for the public URL).
+async function compressImage(file, maxSide = 1280, quality = 0.82){
+  let src;
+  try {
+    src = await createImageBitmap(file, { imageOrientation:'from-image' });
+  } catch {
+    src = await new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('bad image')); };
+      img.src = url;
+    });
+  }
+  const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(src, 0, 0, cw, ch);
+  src.close?.();
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality));
+  return blob || file;
+}
+
+async function uploadPhoto(blob){
+  const type = blob.type || 'image/jpeg';
+  const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg';
+  const path = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { error } = await db.storage.from('product-images').upload(path, blob, {
+    contentType: type, cacheControl: '31536000', upsert: false
+  });
+  if (error) throw error;
+  return db.storage.from('product-images').getPublicUrl(path).data.publicUrl;
 }
 
 // Supabase returns at most 1000 rows per request
@@ -201,28 +245,74 @@ function renderList(){
 
 // p: existing product (quick edit), or null (new product)
 function openProduct(p){
-  editing = p;
+  editing = p || null;
   const field = (id, key, type, value='', extra='') =>
     `<label class="block text-sm">${t(key)}<input name="${id}" type="${type}" value="${esc(value)}" class="field mt-1" ${extra}></label>`;
   const nums = field('price','price','number',p?.price,'required min="0" step="any" inputmode="decimal"')
     + field('old_price','old_price','number',p?.old_price ?? '','min="0" step="any" inputmode="decimal"')
     + field('stock','qty','number',p?.stock ?? 0,'required min="0" step="1" inputmode="numeric"');
-  $('productForm').innerHTML = `<h2 class="text-lg font-bold">${p ? esc(p.name) : t('addNew')}</h2>` + (p ? nums :
-    field('name','name','text','','required')
-    + `<label class="block text-sm">${t('category')}<select name="category" class="field mt-1">${CATS.map((c,i) => `<option value="${esc(c)}">${esc(lang==='bn'?CATS_BN[i]:c)}</option>`).join('')}</select></label>`
-    + nums + field('warranty','warranty','text') + field('image_url','image_url','url')
-    + field('description','description','text'))
+  const img = p?.image_url || '';
+  const photo = `<div class="space-y-2 border-t border-slate-200 pt-3">
+      <label class="block text-sm font-bold">${t('photo')}
+        <input id="photo" type="file" accept="image/*" class="field mt-1 bg-white p-1.5 file:mr-3 file:rounded-lg file:border-0 file:bg-orange-600 file:px-3 file:py-2 file:text-sm file:font-bold file:text-white">
+      </label>
+      <img id="preview" src="${esc(img)}" alt="" class="w-full h-40 object-cover rounded-lg border border-slate-300 bg-white ${img?'':'hidden'}">
+      <label class="block text-sm">${t('image_url')} (${t('optional')})
+        <input name="image_url" id="imageUrl" type="url" value="${esc(img)}" class="field mt-1" placeholder="https://..."></label>
+    </div>`;
+  $('productForm').innerHTML = `<h2 class="text-lg font-bold">${p ? esc(p.name) : t('addNew')}</h2>`
+    + (p ? '' : field('name','name','text','','required')
+      + `<label class="block text-sm">${t('category')}<select name="category" class="field mt-1">${CATS.map((c,i) => `<option value="${esc(c)}">${esc(lang==='bn'?CATS_BN[i]:c)}</option>`).join('')}</select></label>`)
+    + nums + photo
+    + (p ? '' : field('warranty','warranty','text') + field('description','description','text'))
     + `<button class="btn w-full">${t('save')}</button><button type="button" id="close" class="w-full py-2">${t('close')}</button>`;
+
+  const preview = $('preview'), photoInput = $('photo'), urlInput = $('imageUrl');
+  let objUrl = null;
+  photoInput.addEventListener('change', () => {
+    const f = photoInput.files?.[0];
+    if (!f) return;
+    if (objUrl) URL.revokeObjectURL(objUrl);
+    objUrl = URL.createObjectURL(f);
+    preview.src = objUrl;
+    preview.classList.remove('hidden');
+    urlInput.value = '';           // uploaded file wins over any pasted URL
+  });
+  urlInput.addEventListener('change', () => {
+    if (photoInput.files?.length) return;   // a chosen file already wins
+    const url = urlInput.value.trim();
+    preview.classList.toggle('hidden', !url);
+    if (url) preview.src = url;
+  });
   $('overlay').classList.remove('hidden');
 }
 
 $('productForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const btn = e.target.querySelector('.btn'); btn.disabled = true;
+  const btn = e.target.querySelector('button.btn');
+  const label = btn.textContent;
+  btn.disabled = true;
+
   const row = Object.fromEntries(new FormData(e.target));
   row.price = Number(row.price); row.stock = Number(row.stock);
   row.old_price = row.old_price === '' ? null : Number(row.old_price);
   for (const k of ['name','warranty','image_url','description']) if (k in row) row[k] = row[k].trim() || null;
+
+  // 1) Compress + upload the chosen photo, then store its public URL
+  const file = $('photo')?.files?.[0];
+  if (file) {
+    btn.textContent = t('uploading');
+    try {
+      const blob = await compressImage(file);
+      row.image_url = await uploadPhoto(blob);
+    } catch {
+      btn.disabled = false; btn.textContent = label;
+      return toast('uploadFailed');
+    }
+    btn.textContent = label;
+  }
+
+  // 2) Save the product row
   let query;
   if (editing) {
     // Don't overwrite stock that an order changed while this form was open
@@ -232,7 +322,7 @@ $('productForm').addEventListener('submit', async e => {
     if (stockChanged) query = query.eq('stock', editing.stock);
   } else query = db.from('products').insert(row);
   const { data, error } = await query.select();
-  btn.disabled = false;
+  btn.disabled = false; btn.textContent = label;
   if (error) return toast('failed');
   $('overlay').classList.add('hidden'); toast(data.length ? 'saved' : 'changed'); load();
 });
@@ -268,47 +358,4 @@ function show(ok){
   for (const id of ['dash','nav','logout']) $(id).classList.toggle('hidden', !ok);
   if (!ok) {
     if (channel) { db.removeChannel(channel); channel = null; }
-    orders = []; products = []; customers = []; seen = null; unread = 0;
-    $('list').innerHTML = ''; $('banner').classList.add('hidden');
-  }
-}
-
-$('loginForm').addEventListener('submit', async e => {
-  e.preventDefault(); enableSound();
-  const email = $('email').value.trim().toLowerCase();
-  if (email.endsWith('@needs.bd')) return toast('denied');
-  const { data, error } = await db.auth.signInWithPassword({ email, password:$('password').value });
-  if (error) return toast('badLogin');
-  $('password').value = ''; enter(data.session);
-});
-
-document.addEventListener('click', async e => {
-  if (authed) enableSound();
-  const b = e.target.closest('button'); if (!b) return;
-  const d = b.dataset;
-  if (b.id === 'lang') { lang = lang === 'en' ? 'bn' : 'en'; try { localStorage.setItem('lang', lang) } catch {} render(); }
-  else if (b.id === 'logout') { await db.auth.signOut({ scope:'local' }); show(false); }
-  else if (b.id === 'banner') { unread = 0; tab = 'orders'; render(); scrollTo(0,0); }
-  else if (b.id === 'addNew') openProduct(null);
-  else if (b.id === 'close') $('overlay').classList.add('hidden');
-  else if (d.tab || d.go) {
-    lowOnly = d.go === 'low'; tab = lowOnly ? 'products' : (d.tab || d.go);
-    $('search').value = ''; render();
-  }
-  else if (d.edit) openProduct(products.find(p => p.id === d.edit));
-  else if (d.order) setStatus(d.order, d.status, b);
-  else if (d.stock) {
-    const p = products.find(x => x.id === d.stock); b.disabled = true;
-    const { data, error } = await db.from('products').update({ stock:p.stock + Number(d.d) }).eq('id', p.id).eq('stock', p.stock).select();
-    if (error) toast('failed'); else if (!data.length) toast('changed');
-    load();
-  }
-});
-$('search').addEventListener('input', renderList);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-
-render();
-db.auth.getSession().then(({ data }) => enter(data.session));
-</script>
-</body>
-</html>
+    orders = []; products = []; customers = []; seen = null; u
