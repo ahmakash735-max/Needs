@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Home Needs Admin</title>
+<link rel="manifest" href="admin-manifest.json">
+<meta name="theme-color" content="#0f172a">
+<link rel="apple-touch-icon" href="admin-192.png">
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  body{font-family:'Hind Siliguri',system-ui,sans-serif}
+  .field{width:100%;border:1px solid #cbd5e1;border-radius:.6rem;padding:.65rem .8rem;background:#fff}
+  .btn{background:#ea580c;color:#fff;font-weight:700;border-radius:.6rem;padding:.65rem 1rem;text-align:center}
+  .btn:disabled{opacity:.5}
+</style>
+</head>
+<body class="bg-slate-100 text-slate-900" style="padding-bottom:calc(4.5rem + env(safe-area-inset-bottom))">
+
+<header class="sticky top-0 z-20 bg-slate-900 text-white" style="padding-top:env(safe-area-inset-top)">
+  <div class="max-w-3xl mx-auto px-3 py-2 flex items-center gap-2">
+    <h1 class="mr-auto text-xl font-bold">Home Needs <span class="text-orange-500" data-t="admin"></span></h1>
+    <button id="lang" class="bg-orange-600 rounded-full px-3 py-1.5 text-sm font-bold">EN | বাংলা</button>
+    <button id="logout" class="hidden border border-slate-500 rounded-full px-3 py-1.5 text-sm" data-t="logout"></button>
+  </div>
+  <button id="ban-orders" data-go="orders" class="hidden w-full bg-green-600 font-bold py-3"></button>
+  <button id="ban-services" data-go="services" class="hidden w-full bg-blue-600 font-bold py-3"></button>
+</header>
+
+<main class="max-w-3xl mx-auto p-3">
+  <form id="loginForm" class="hidden max-w-sm mx-auto mt-10 space-y-3">
+    <h2 class="text-xl font-bold" data-t="login"></h2>
+    <input id="email" type="email" class="field" value="admin@needs.com" autocomplete="username" required>
+    <input id="password" type="password" class="field" autocomplete="current-password" required>
+    <button class="btn w-full" data-t="login"></button>
+  </form>
+  <div id="app" class="hidden space-y-3">
+    <button id="sound" class="w-full border-2 border-orange-500 rounded-lg py-2 font-bold" data-t="sound"></button>
+    <div id="summary" class="hidden grid grid-cols-2 sm:grid-cols-3 gap-2 text-center"></div>
+    <div id="tools" class="hidden space-y-2">
+      <input id="search" type="search" class="field">
+      <button id="addNew" class="btn w-full" data-t="addNew"></button>
+    </div>
+    <div id="list" class="space-y-3"></div>
+  </div>
+</main>
+
+<nav id="nav" class="hidden fixed bottom-0 inset-x-0 z-20 bg-white border-t grid grid-cols-4" style="padding-bottom:env(safe-area-inset-bottom)">
+  <button data-tab="orders" class="py-2 text-xs"></button>
+  <button data-tab="services" class="py-2 text-xs"></button>
+  <button data-tab="products" class="py-2 text-xs"></button>
+  <button data-tab="dashboard" class="py-2 text-xs"></button>
+</nav>
+
+<div id="overlay" class="hidden fixed inset-0 z-30 bg-black/50 flex items-end justify-center">
+  <form id="productForm" class="bg-slate-50 w-full max-w-lg rounded-t-2xl max-h-[92%] overflow-y-auto p-4 pb-8 space-y-3"></form>
+</div>
+<div id="toast" role="status" class="hidden fixed top-28 inset-x-4 z-40 mx-auto max-w-sm bg-slate-900 text-white text-center rounded-lg p-3"></div>
+
+<script>
+// Separate storageKey so a customer login on the same site never replaces the admin session
+const db = supabase.createClient('https://tenchbwumvymppgdwsol.supabase.co', 'sb_publishable_HtRfD1vK45TKb4nDjxPb8Q_rdrq7VT_', { auth:{ storageKey:'needs-admin' } });
+
+const T = { // key: [English, Bangla]
+  admin:['Admin','অ্যাডমিন'], login:['Shopkeeper Login','দোকানদার লগইন'], logout:['Logout','লগআউট'],
+  orders:['📦 Orders','📦 অর্ডার'], services:['🔧 Service Point','🔧 সার্ভিস পয়েন্ট'], products:['🏷️ Products & Stock','🏷️ পণ্য ও স্টক'], dashboard:['📊 Dashboard','📊 ড্যাশবোর্ড'],
+  sound:['🔔 Tap to enable alert sound','🔔 অ্যালার্ম সাউন্ড চালু করতে চাপুন'],
+  newOrder:['🔔 New order(s)','🔔 নতুন অর্ডার'], newService:['🔔 New service request(s)','🔔 নতুন সার্ভিস রিকোয়েস্ট'],
+  productSales:['Product Sales','পণ্য বিক্রি'], serviceIncome:['Service Income','সার্ভিস আয়'], pendingOrders:['Pending Orders','অপেক্ষমাণ অর্ডার'],
+  pendingServices:['Pending Services','অপেক্ষমাণ সার্ভিস'], lowStock:['Low Stock','কম স্টক'],
+  search:['Search','খুঁজুন'], addNew:['+ Add New Product','+ নতুন পণ্য যোগ করুন'], customers:['Registered Customers','নিবন্ধিত গ্রাহক'],
+  call:['Call','কল'], note:['Note','নোট'], stock:['Stock','স্টক'], edit:['Edit','এডিট'], totalOrders:['Total orders','মোট অর্ডার'],
+  name:['Name','নাম'], category:['Category','ক্যাটাগরি'], price:['Price ৳','দাম ৳'], old_price:['Old Price ৳','আগের দাম ৳'],
+  qty:['Stock Quantity','স্টকের পরিমাণ'], warranty:['Warranty','ওয়ারেন্টি'], description:['Description','বিবরণ'], photo:['📷 Take / choose photo','📷 ছবি তুলুন / বাছাই করুন'],
+  save:['Save','সেভ করুন'], close:['Close','বন্ধ করুন'], empty:['Nothing here yet','এখনও কিছু নেই'],
+  charge:['Service charge ৳','সার্ভিস চার্জ ৳'], prefDate:['Preferred date','পছন্দের তারিখ'], status:['Status','স্ট্যাটাস'],
+  Pending:['Pending','অপেক্ষমাণ'], Confirmed:['Confirmed','নিশ্চিত'], 'Out for Delivery':['Out for Delivery','ডেলিভারির পথে'], Delivered:['Delivered','ডেলিভারি হয়েছে'], Cancelled:['Cancelled','বাতিল'],
+  Assigned:['Assigned','টেকনিশিয়ান ঠিক'], 'In Progress':['In Progress','কাজ চলছে'], Completed:['Completed','সম্পন্ন'],
+  doConfirm:['Confirm Order','অর্ডার নিশ্চিত করুন'], doOut:['Out for Delivery','ডেলিভারির পথে'], doDeliver:['Mark Delivered','ডেলিভারি সম্পন্ন'], doCancel:['Cancel','বাতিল করুন'],
+  askCancel:['Cancel this order?','অর্ডারটি বাতিল করবেন?'], saved:['Saved','সেভ হয়েছে'],
+  noStock:['Not enough stock for this order','এই অর্ডারের জন্য যথেষ্ট স্টক নেই'],
+  changed:['Data changed meanwhile. Check and try again.','তথ্য বদলে গেছে। দেখে আবার চেষ্টা করুন।'],
+  denied:['This account is not a shopkeeper','এই অ্যাকাউন্টটি দোকানদারের নয়'],
+  badLogin:['Login failed. Check email and password.','লগইন হয়নি। ইমেইল ও পাসওয়ার্ড দেখুন।'],
+  badForm:['Check name, price and stock','নাম, দাম ও স্টক দেখুন'], badImage:['Photo upload failed. Check the storage setup.','ছবি আপলোড হয়নি। স্টোরেজ সেটআপ দেখুন।'],
+  failed:['Something went wrong. Try again.','সমস্যা হয়েছে। আবার চেষ্টা করুন।']
+};
+const CATS = [['Gas Stove & Cylinder','গ্যাস চুলা ও সিলিন্ডার'],['Fans & Lights','ফ্যান ও লাইট'],['Kitchen Appliances','কিচেন অ্যাপ্লায়েন্স'],['TV & Audio','টিভি ও অডিও'],['Wiring & Switches','ওয়্যারিং ও সুইচ'],['Other','অন্যান্য']];
+const SVC = {'Gas Stove Repair':'গ্যাস চুলা মেরামত','Gas Line/Cylinder Setup':'গ্যাস লাইন/সিলিন্ডার সেটআপ','Ceiling/Stand Fan Repair':'সিলিং/স্ট্যান্ড ফ্যান মেরামত','House Wiring/Switch':'হাউস ওয়্যারিং/সুইচ','IPS/Inverter':'আইপিএস/ইনভার্টার','Fridge/AC/TV':'ফ্রিজ/এসি/টিভি','Other':'অন্যান্য'};
+const SVC_STATUS = ['Pending','Assigned','In Progress','Completed','Cancelled'];
+const TABLES = { orders:'orders', services:'service_requests', products:'products', customers:'customer_profiles' };
+
+const $ = id => document.getElementById(id);
+let lang = 'en'; try { lang = localStorage.getItem('lang') || 'en' } catch {}
+let tab = 'orders', authed = false, channel, audio, editing = null, toastTimer, dirtyTimer;
+let data = { orders:[], services:[], products:[], customers:[] };
+let seen = { orders:null, services:null }, unread = { orders:0, services:0 }, sdraft = {};
+
+const t = k => T[k][lang === 'bn' ? 1 : 0];
+const money = n => '৳ ' + Number(n).toLocaleString('en-IN');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const local = p => String(p ?? '').replace(/\D/g,'').replace(/^88/,'');
+const contact = p => `<div class="grid grid-cols-2 gap-2 text-white font-bold text-center">
+  <a class="bg-blue-900 rounded-lg py-2" href="tel:${local(p)}">${t('call')} ${esc(p)}</a>
+  <a class="bg-green-600 rounded-lg py-2" target="_blank" rel="noopener" href="https://wa.me/88${local(p)}">WhatsApp</a></div>`;
+function toast(k){
+  $('toast').textContent = t(k); $('toast').classList.remove('hidden');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 3500);
+}
+
+function enableSound(){
+  audio ||= new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume().then(() => $('sound').classList.add('hidden'));
+  navigator.wakeLock?.request('screen').catch(() => {});
+}
+function chime(kind){
+  navigator.vibrate?.([300,150,300]);
+  if (!audio || audio.state !== 'running') return;
+  const notes = kind === 'services' ? [660,880,660,880,1100,1100] : [880,1175,1568,880,1175,1568];
+  notes.forEach((f,i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + i*.22;
+    o.type = kind === 'services' ? 'triangle' : 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(.5, at); g.gain.exponentialRampToValueAtTime(.001, at+.3);
+    o.connect(g).connect(audio.destination); o.start(at); o.stop(at+.3);
+  });
+}
+
+// Supabase returns at most 1000 rows per request
+async function fetchAll(table){
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await db.from(table).select('*').order('created_at',{ascending:false}).order('id').range(i, i+999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+async function reload(k){
+  if (!authed) return;
+  try {
+    const rows = await fetchAll(TABLES[k]);
+    if (!authed) return;
+    data[k] = rows;
+    if (k in seen) { // also catches requests that arrived while the connection was down
+      const fresh = seen[k] ? rows.filter(x => !seen[k].has(x.id)).length : 0;
+      seen[k] = new Set([...(seen[k] || []), ...rows.map(x => x.id)]);
+      if (fresh) { unread[k] += fresh; chime(k); }
+    }
+    render();
+  } catch { toast('failed'); }
+}
+
+function render(){
+  // Don't wipe a field the shopkeeper is typing in; redraw shortly after
+  if ($('list').contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) {
+    clearTimeout(dirtyTimer); dirtyTimer = setTimeout(render, 1500); return;
+  }
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
+  $('search').placeholder = t('search');
+  for (const k of ['orders','services']) {
+    $('ban-' + k).classList.toggle('hidden', !unread[k]);
+    $('ban-' + k).textContent = `${t(k === 'orders' ? 'newOrder' : 'newService')} (${unread[k]})`;
+  }
+  document.querySelectorAll('[data-tab]').forEach(b => {
+    const k = b.dataset.tab;
+    b.textContent = t(k) + (unread[k] ? ` (${unread[k]})` : '');
+    b.className = 'py-2 text-xs ' + (k === tab ? 'text-orange-600 font-bold' : 'text-slate-600');
+  });
+  $('summary').classList.toggle('hidden', tab !== 'dashboard');
+  $('tools').classList.toggle('hidden', tab !== 'products' && tab !== 'dashboard');
+  $('addNew').classList.toggle('hidden', tab !== 'products');
+  if (tab === 'dashboard') {
+    const sum = (rows, status, f) => rows.filter(r => r.status === status).reduce((s,r) => s + Number(f(r) || 0), 0);
+    $('summary').innerHTML = [
+      ['productSales', money(sum(data.orders,'Delivered', o => o.total_amount)), ''],
+      ['serviceIncome', money(sum(data.services,'Completed', s => s.estimated_charge)), ''],
+      ['pendingOrders', data.orders.filter(o => o.status === 'Pending').length, 'orders'],
+      ['pendingServices', data.services.filter(s => s.status === 'Pending').length, 'services'],
+      ['lowStock', data.products.filter(p => p.stock <= 2).length, 'products']
+    ].map(([k,val,go]) => `<button data-go="${go}" class="bg-white rounded-xl border p-2"><b class="block text-lg ${k==='lowStock'?'text-red-600':''}">${val}</b><span class="text-xs">${t(k)}</span></button>`).join('');
+  }
+  renderList();
+}
+
+function renderList(){
+  const q = $('search').value.trim().toLowerCase();
+  let html = '';
+  if (tab === 'orders') html = data.orders.map(o => {
+    const actions = { Pending:[['Confirmed','doConfirm']], Confirmed:[['Out for Delivery','doOut'],['Delivered','doDeliver']], 'Out for Delivery':[['Delivered','doDeliver']] }[o.status];
+    return `<article class="bg-white border rounded-xl p-3 space-y-2 ${o.status==='Pending'?'border-orange-500 border-2':''}">
+      <div class="flex justify-between font-bold"><span>#${o.order_number} ${esc(o.customer_name)}</span><span class="text-orange-600">${money(o.total_amount)}</span></div>
+      <p class="text-xs text-slate-500">${new Date(o.created_at).toLocaleString('en-GB')} | <b>${t(o.status)}</b> | ${esc(o.payment_method)}</p>
+      ${contact(o.customer_phone)}<p>📍 ${esc(o.delivery_address)}</p>
+      <ul class="text-sm bg-slate-50 rounded p-2">${o.items.map(i => `<li>${esc(i.name)} × ${Number(i.quantity)} (${money(i.price)})</li>`).join('')}</ul>
+      ${o.note ? `<p class="text-sm">${t('note')}: ${esc(o.note)}</p>` : ''}
+      ${actions ? `<div class="flex flex-wrap gap-2">${actions.map(([s,k]) => `<button class="btn grow" data-order="${o.id}" data-status="${s}">${t(k)}</button>`).join('')}
+        <button class="border border-red-600 text-red-600 rounded-lg px-4" data-order="${o.id}" data-status="Cancelled">${t('doCancel')}</button></div>` : ''}
+    </article>`;
+  }).join('');
+  if (tab === 'services') html = data.services.map(s => {
+    const d = sdraft[s.id] || {}, status = d.status ?? s.status, charge = d.charge ?? s.estimated_charge ?? '';
+    return `<article class="bg-white border rounded-xl p-3 space-y-2 ${s.status==='Pending'?'border-blue-600 border-2':''}">
+      <div class="flex justify-between font-bold gap-2"><span>${esc(lang==='bn' ? SVC[s.appliance_type] ?? s.appliance_type : s.appliance_type)}</span><span class="text-sm font-normal">${t('prefDate')}: ${esc(s.preferred_date)}</span></div>
+      <p class="font-medium">${esc(s.customer_name)}</p>${contact(s.customer_phone)}<p>📍 ${esc(s.address)}</p>
+      <p class="text-sm bg-slate-50 rounded p-2">${esc(s.problem)}</p>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="text-sm">${t('status')}<select data-sf="status" data-id="${s.id}" class="field mt-1">${SVC_STATUS.map(x => `<option value="${x}" ${x===status?'selected':''}>${t(x)}</option>`).join('')}</select></label>
+        <label class="text-sm">${t('charge')}<input data-sf="charge" data-id="${s.id}" type="number" min="0" step="any" inputmode="decimal" value="${esc(charge)}" class="field mt-1"></label>
+      </div>
+      <button class="btn w-full" data-svc="${s.id}">${t('save')}</button>
+    </article>`;
+  }).join('');
+  if (tab === 'products') html = data.products.filter(p => `${p.name} ${p.category}`.toLowerCase().includes(q)).map(p => `
+    <article class="bg-white border rounded-xl p-3 flex gap-3">
+      <div class="w-16 h-16 shrink-0 rounded bg-blue-50 grid place-items-center text-2xl overflow-hidden">${p.image_url ? `<img src="${esc(p.image_url)}" alt="" class="w-full h-full object-cover">` : '🔌'}</div>
+      <div class="grow">
+        <div class="flex justify-between gap-2"><b>${esc(p.name)}</b><b class="text-orange-600 whitespace-nowrap">${money(p.price)}</b></div>
+        <div class="flex items-center gap-3 mt-2">
+          <button data-stock="${p.id}" data-d="-1" class="border rounded-lg w-11 h-11 text-xl" ${p.stock<1?'disabled':''}>−</button>
+          <span class="${p.stock<=2?'text-red-600':''}">${t('stock')}: <b>${p.stock}</b></span>
+          <button data-stock="${p.id}" data-d="1" class="border rounded-lg w-11 h-11 text-xl">+</button>
+          <button data-edit="${p.id}" class="ml-auto text-sm text-blue-700 font-bold">${t('edit')}</button>
+        </div>
+      </div>
+    </article>`).join('');
+  if (tab === 'dashboard') html = `<h2 class="font-bold pt-2">${t('customers')} (${data.customers.length})</h2>` + data.customers.filter(c => `${c.full_name} ${c.phone} ${c.address}`.toLowerCase().includes(q)).map(c => `
+    <article class="bg-white border rounded-xl p-3 space-y-2">
+      <b>${esc(c.full_name)}</b><p class="text-sm">📍 ${esc(c.address)}</p>
+      <p class="text-sm">${t('totalOrders')}: <b>${data.orders.filter(o => o.customer_id === c.id).length}</b></p>${contact(c.phone)}
+    </article>`).join('');
+  $('list').innerHTML = html || `<p class="text-center py-10">${t('empty')}</p>`;
+}
+
+// ---------- products ----------
+function openProduct(p){
+  editing = p;
+  const f = (n, key, type, val='', extra='') => `<label class="block text-sm">${t(key)}<input name="${n}" type="${type}" value="${esc(val)}" class="field mt-1" ${extra}></label>`;
+  $('productForm').innerHTML = `<h2 class="text-lg font-bold">${p ? esc(p.name) : t('addNew')}</h2>
+    <div class="flex items-center gap-3"><img id="preview" alt="" class="${p?.image_url ? '' : 'hidden '}w-20 h-20 rounded object-cover bg-white" ${p?.image_url ? `src="${esc(p.image_url)}"` : ''}>
+      <label class="btn grow cursor-pointer">${t('photo')}<input id="photo" name="photo" type="file" accept="image/*" class="hidden"></label></div>
+    ${f('name','name','text',p?.name,'required')}
+    <label class="block text-sm">${t('category')}<select name="category" class="field mt-1">${CATS.map(([en,bn]) => `<option value="${esc(en)}" ${p?.category===en?'selected':''}>${lang==='bn'?bn:en}</option>`).join('')}</select></label>
+    ${f('price','price','number',p?.price,'required min="0" step="any" inputmode="decimal"')}
+    ${f('old_price','old_price','number',p?.old_price ?? '','min="0" step="any" inputmode="decimal"')}
+    ${f('stock','qty','number',p?.stock ?? 0,'required min="0" step="1" inputmode="numeric"')}
+    ${f('warranty','warranty','text',p?.warranty)}${f('description','description','text',p?.description)}
+    <button class="btn w-full">${t('save')}</button><button type="button" id="close" class="w-full py-2">${t('close')}</button>`;
+  $('overlay').classList.remove('hidden');
+}
+// Phone photos are 3-8 MB; shrink to ~900px JPEG before upload
+async function shrink(file){
+  const bmp = await createImageBitmap(file), s = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', .82));
+}
+const pathOf = url => { const i = (url || '').indexOf('/product-images/'); return i < 0 ? null : decodeURIComponent(url.slice(i + 16).split('?')[0]); };
+
+$('productForm').addEventListener('change', async e => {
+  if (e.target.id !== 'photo' || !e.target.files[0]) return;
+  const img = $('preview'); img.src = URL.createObjectURL(e.target.files[0]); img.classList.remove('hidden');
+});
+$('productForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.target, btn = form.querySelector('button.btn'), el = form.elements;
+  const row = {
+    name: el.name.value.trim(), category: el.category.value, price: Number(el.price.value), stock: Number(el.stock.value),
+    old_price: el.old_price.value === '' ? null : Number(el.old_price.value),
+    warranty: el.warranty.value.trim() || null, description: el.description.value.trim() || null
+  };
+  if (!row.name || !(row.price >= 0) || !Number.isInteger(row.stock) || row.stock < 0) return toast('badForm');
+  btn.disabled = true;
+  const old = editing, file = el.photo.files[0];
+  try {
+    if (file) {
+      const blob = await shrink(file), path = `${crypto.randomUUID()}.jpg`;
+      const up = await db.storage.from('product-images').upload(path, blob, { contentType:'image/jpeg', cacheControl:'31536000' });
+      if (up.error) { btn.disabled = false; return toast('badImage'); }
+      row.image_url = db.storage.from('product-images').getPublicUrl(path).data.publicUrl;
+    }
+    let q;
+    if (old) {
+      const stockChanged = row.stock !== old.stock; // don't overwrite stock that an order changed meanwhile
+      if (!stockChanged) delete row.stock;
+      q = db.from('products').update(row).eq('id', old.id);
+      if (stockChanged) q = q.eq('stock', old.stock);
+    } else q = db.from('products').insert(row);
+    const { data: saved, error } = await q.select();
+    if (error) throw error;
+    if (file && saved.length && pathOf(old?.image_url)) db.storage.from('product-images').remove([pathOf(old.image_url)]);
+    $('overlay').classList.add('hidden'); toast(saved.length ? 'saved' : 'changed'); reload('products');
+  } catch { toast('failed'); }
+  btn.disabled = false;
+});
+
+// ---------- actions ----------
+async function setStatus(id, status, btn){
+  const o = data.orders.find(x => x.id === id);
+  if (status === 'Cancelled' && !confirm(t('askCancel'))) return;
+  btn.disabled = true;
+  const { data: r, error } = await db.from('orders').update({ status }).eq('id', id).eq('status', o.status).select();
+  if (error) toast(error.message.includes('Not enough stock') ? 'noStock' : 'failed'); else toast(r.length ? 'saved' : 'changed');
+  await reload('orders'); await reload('products'); btn.disabled = false;
+}
+async function saveService(id, btn){
+  const s = data.services.find(x => x.id === id), d = sdraft[id] || {};
+  const status = d.status ?? s.status, raw = d.charge ?? s.estimated_charge ?? '';
+  const charge = raw === '' ? null : Number(raw);
+  if (charge !== null && !(charge >= 0)) return toast('badForm');
+  btn.disabled = true;
+  const { data: r, error } = await db.from('service_requests').update({ status, estimated_charge: charge }).eq('id', id).select();
+  if (error) toast('failed'); else { toast(r.length ? 'saved' : 'changed'); delete sdraft[id]; }
+  await reload('services'); btn.disabled = false;
+}
+
+// ---------- session ----------
+async function enter(session){
+  if (!session) return show(false);
+  const { data: ok, error } = await db.rpc('is_shopkeeper');
+  if (error) { show(false); return toast('failed'); }
+  if (!ok || session.user.email.endsWith('@needs.bd')) { await db.auth.signOut({ scope:'local' }); show(false); return toast('denied'); }
+  show(true);
+  Object.keys(TABLES).forEach(reload);
+  if (channel) return;
+  channel = db.channel('admin');
+  for (const [k, table] of Object.entries(TABLES)) channel.on('postgres_changes', { event:'*', schema:'public', table }, () => reload(k));
+  channel.subscribe(s => { if (s === 'SUBSCRIBED') Object.keys(TABLES).forEach(reload); });
+}
+function show(ok){
+  authed = ok;
+  $('loginForm').classList.toggle('hidden', ok);
+  for (const id of ['app','nav','logout']) $(id).classList.toggle('hidden', !ok);
+  if (!ok) {
+    if (channel) { db.removeChannel(channel); channel = null; }
+    data = { orders:[], services:[], products:[], customers:[] }; seen = { orders:null, services:null }; unread = { orders:0, services:0 }; sdraft = {};
+    $('list').innerHTML = ''; for (const k of ['orders','services']) $('ban-' + k).classList.add('hidden');
+  } else render();
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); enableSound();
+  const email = $('email').value.trim().toLowerCase();
+  if (email.endsWith('@needs.bd')) return toast('denied');
+  const { data: r, error } = await db.auth.signInWithPassword({ email, password:$('password').value });
+  if (error) return toast('badLogin');
+  $('password').value = ''; enter(r.session);
+});
+
+function go(name){ tab = name; unread[name] = 0; $('search').value = ''; scrollTo(0,0); render(); }
+document.addEventListener('click', async e => {
+  if (authed) enableSound();
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (b.id === 'lang') { lang = lang === 'en' ? 'bn' : 'en'; try { localStorage.setItem('lang', lang) } catch {} render(); }
+  else if (b.id === 'logout') { await db.auth.signOut({ scope:'local' }); show(false); }
+  else if (b.id === 'addNew') openProduct(null);
+  else if (b.id === 'close') $('overlay').classList.add('hidden');
+  else if (d.tab || d.go) go(d.tab || d.go);
+  else if (d.edit) openProduct(data.products.find(p => p.id === d.edit));
+  else if (d.order) setStatus(d.order, d.status, b);
+  else if (d.svc) saveService(d.svc, b);
+  else if (d.stock) {
+    const p = data.products.find(x => x.id === d.stock); b.disabled = true;
+    const { data: r, error } = await db.from('products').update({ stock:p.stock + Number(d.d) }).eq('id', p.id).eq('stock', p.stock).select();
+    if (error) toast('failed'); else if (!r.length) toast('changed');
+    reload('products');
+  }
+});
+document.addEventListener('input', e => { // keep unsaved service edits when the list redraws
+  const d = e.target.dataset; if (d.sf) (sdraft[d.id] ||= {})[d.sf] = e.target.value;
+});
+$('search').addEventListener('input', renderList);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && authed) Object.keys(TABLES).forEach(reload); });
+
+render();
+db.auth.getSession().then(({ data: r }) => enter(r.session));
+</script>
+</body>
+</html>
